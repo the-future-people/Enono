@@ -62,6 +62,13 @@ sample menu and staff from the mockup, on a local computer only.
 - **The owner** uses a username and password, and sets the managers' PINs at `/admin/`. To replace
   a lost password: `docker compose exec server python manage.py changepassword <username>`.
 
+## The kitchen
+
+- Cooks move an order from To start to Cooking to Ready, and can put it back one step until it is
+  handed over. Each move is kept with the order, with who made it.
+- A cancelled order stays on the kitchen screen for up to 2 hours, until a cook taps OK.
+- Each dish shows the picture chosen for it on the menu at `/admin/`.
+
 ## Putting it online
 
 The `Dockerfile` is what Railway builds. Each start updates the database first. It needs:

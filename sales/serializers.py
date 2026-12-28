@@ -1,10 +1,15 @@
 """What the till may send, and what it gets back."""
 
+from datetime import timedelta
+
+from django.utils import timezone
 from rest_framework import serializers
 
 from .models import Order, Payment
 
 MAX_AMOUNT = 100_000_000  # GH₵ 1,000,000. Anything above is a typing mistake.
+# How long the kitchen is told to stop cooking an order that was cancelled.
+STOP_SHOWN = timedelta(hours=2)
 
 
 class Amount(serializers.IntegerField):
@@ -51,6 +56,8 @@ class StatusInput(serializers.Serializer):
     status = serializers.ChoiceField(
         [Order.Status.ACCEPTED, Order.Status.PREPARING, Order.Status.READY, Order.Status.COMPLETED]
     )
+    # Undoing the last step, rather than doing the next one.
+    back = serializers.BooleanField(default=False)
 
 
 class CancelInput(serializers.Serializer):
@@ -72,6 +79,16 @@ class ExplanationInput(serializers.Serializer):
     explanation = serializers.CharField(max_length=300)
 
 
+def stopped_at(order):
+    """Where a cancelled order was in the kitchen, while cooks still need to know."""
+    if order.status != Order.Status.CANCELLED:
+        return ""
+    if order.cancellation.at < timezone.now() - STOP_SHOWN:
+        return ""
+    before = [event.status for event in order.events.all() if event.status != order.status]
+    return before[-1] if before and before[-1] != Order.Status.NEW else ""
+
+
 def order_json(order, with_money):
     data = {
         "id": str(order.pk),
@@ -79,11 +96,17 @@ def order_json(order, with_money):
         "channel": order.channel,
         "service": order.service,
         "status": order.status,
+        "stoppedAt": stopped_at(order),
         "name": order.name,
         "note": order.note,
         "placedAt": order.placed_at,
         "lines": [
-            {"name": line.name, "option": line.option, "quantity": line.quantity}
+            {
+                "name": line.name,
+                "option": line.option,
+                "quantity": line.quantity,
+                "picture": line.item.picture if line.item else "",
+            }
             for line in order.lines.all()
         ],
     }

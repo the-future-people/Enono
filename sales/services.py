@@ -28,6 +28,11 @@ STEPS_BY_ROLE = {
     User.Role.CASHIER: {Order.Status.ACCEPTED, Order.Status.COMPLETED},
     User.Role.KITCHEN: {Order.Status.PREPARING, Order.Status.READY},
 }
+# A wrong tap in the kitchen can be put back, until the order is handed over.
+STEPS_BACK = {
+    Order.Status.PREPARING: Order.Status.ACCEPTED,
+    Order.Status.READY: Order.Status.PREPARING,
+}
 
 
 # Shifts
@@ -209,15 +214,26 @@ def _order_for(user, order_id):
 
 
 @transaction.atomic
-def move_order(user, order_id, status):
-    if status not in STEPS_BY_ROLE.get(user.role, STEPS):
+def move_order(user, order_id, status, back=False):
+    """Move an order one step on, or one step back when asked to.
+
+    Going back is always asked for, so a late tap on an old screen can't undo someone's work.
+    """
+    # Stepping back undoes the step after it, so it belongs to whoever may do that one.
+    step = STEPS[STEPS.index(status) + 1] if back and status in STEPS_BACK.values() else status
+    if step not in STEPS_BY_ROLE.get(user.role, STEPS):
         raise PermissionDenied("That step isn't yours to do.")
     order = _order_for(user, order_id)
     if order.status == status:
         return order
     if order.status == Order.Status.CANCELLED:
         raise ValidationError("This order was cancelled.")
-    if STEPS.index(status) != STEPS.index(order.status) + 1:
+    allowed = (
+        STEPS_BACK.get(order.status) == status
+        if back
+        else STEPS.index(status) == STEPS.index(order.status) + 1
+    )
+    if not allowed:
         raise ValidationError(f"This order is {order.status} now.")
     order.status = status
     order.save(update_fields=["status"])

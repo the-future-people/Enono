@@ -188,6 +188,36 @@ class SellingTests(SalesTestCase):
         self.assertEqual(self.ok(self.kwame, "get", "orders"), [])
         self.assertEqual(Order.objects.get().events.count(), 4)
 
+    def test_a_cook_can_put_an_order_back(self):
+        path = f"orders/{self.sell(self.yaw, self.shift)['id']}/status"
+        back_to_start = {"status": "accepted", "back": True}
+        back_to_cooking = {"status": "preparing", "back": True}
+        self.ok(self.kwame, "post", path, {"status": "preparing"})
+        self.refused(self.yaw, "post", path, back_to_start, status=403)
+        self.refused(self.kwame, "post", path, {"status": "accepted"}, status=403)
+        for _ in range(2):
+            data = self.ok(self.kwame, "post", path, back_to_start)
+        self.assertEqual(data["status"], "accepted")
+        self.ok(self.kwame, "post", path, {"status": "preparing"})
+        self.ok(self.kwame, "post", path, {"status": "ready"})
+        self.refused(self.kwame, "post", path, {"status": "preparing"})
+        self.refused(self.kwame, "post", path, back_to_start)
+        self.ok(self.efua, "post", path, back_to_cooking)
+        self.ok(self.kwame, "post", path, {"status": "ready"})
+        self.ok(self.yaw, "post", path, {"status": "completed"})
+        self.refused(self.kwame, "post", path, back_to_cooking)
+        steps = Order.objects.get().events.values_list("status", flat=True)
+        self.assertEqual(
+            " ".join(steps),
+            "accepted preparing accepted preparing ready preparing ready completed",
+        )
+
+    def test_the_kitchen_gets_a_picture_of_each_dish(self):
+        MenuItem.objects.update(picture="waakye")
+        self.sell(self.yaw, self.shift)
+        [seen] = self.ok(self.kwame, "get", "orders")
+        self.assertEqual(seen["lines"][0]["picture"], "waakye")
+
 
 class CancelTests(SalesTestCase):
     def setUp(self):
@@ -223,6 +253,21 @@ class CancelTests(SalesTestCase):
         self.assertEqual(sum(p.amount for p in Payment.objects.all()), 0)
         self.assertEqual(Payment.objects.count(), 4)
         self.assertEqual(Shift.objects.get().expected_cash(), 20000)
+
+    def test_the_kitchen_is_told_to_stop(self):
+        status = self.path.replace("cancel", "status")
+        self.ok(self.kwame, "post", status, {"status": "preparing"})
+        [seen] = self.ok(self.kwame, "get", "orders")
+        self.assertEqual(seen["stoppedAt"], "")
+        self.ok(self.yaw, "post", self.path, self.request)
+        [seen] = self.ok(self.kwame, "get", "orders")
+        self.assertEqual((seen["status"], seen["stoppedAt"]), ("cancelled", "preparing"))
+        self.assertFalse({"total", "cancellation"} & seen.keys())
+        # Yesterday evening's cancelled orders don't greet the morning's cook.
+        Cancellation.objects.update(at=timezone.now() - timedelta(hours=3))
+        self.assertEqual(self.ok(self.kwame, "get", "orders"), [])
+        [seen] = self.ok(self.yaw, "get", "orders")
+        self.assertEqual(seen["stoppedAt"], "")
 
     def test_not_after_it_was_handed_over(self):
         Order.objects.update(status="completed")

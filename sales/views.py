@@ -15,6 +15,7 @@ from people.views import user_json
 from . import services
 from .models import Order, Shift
 from .serializers import (
+    STOP_SHOWN,
     CancelInput,
     CloseShiftInput,
     ExplanationInput,
@@ -35,7 +36,7 @@ def read(serializer, request):
 
 def load_orders():
     return Order.objects.select_related("cancellation__approved_by").prefetch_related(
-        "lines", "payments"
+        "lines__item", "payments", "events"
     )
 
 
@@ -139,7 +140,8 @@ def orders(request):
     recent = Q(placed_at__gte=timezone.now() - timedelta(hours=24)) & ~Q(status__in=FINISHED)
     found = load_orders().filter(branch=user.branch)
     if user.role == User.Role.KITCHEN:
-        found = found.filter(recent)
+        stopped = Q(cancellation__at__gte=timezone.now() - STOP_SHOWN)
+        found = found.filter(recent | stopped)
     else:
         found = found.filter(Q(business_date=timezone.localdate()) | recent)
     return Response([order_json(order, with_money=user.can_sell) for order in found])
@@ -148,8 +150,9 @@ def orders(request):
 @api_view(["POST"])
 @permission_classes([WorksAtBranch])
 def move_order(request, pk):
-    status = read(StatusInput, request)["status"]
-    return order_response(request.user, services.move_order(request.user, pk, status))
+    data = read(StatusInput, request)
+    order = services.move_order(request.user, pk, data["status"], data["back"])
+    return order_response(request.user, order)
 
 
 @api_view(["POST"])
