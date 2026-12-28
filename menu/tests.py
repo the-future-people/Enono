@@ -19,7 +19,6 @@ class MenuAdminTests(TestCase):
                 "price": "35.50",
                 "position": 0,
                 "is_active": "on",
-                "picture": "tomato_rice",
                 "options-TOTAL_FORMS": 1,
                 "options-INITIAL_FORMS": 0,
                 "options-0-name": "Chicken",
@@ -30,6 +29,7 @@ class MenuAdminTests(TestCase):
         self.assertEqual(response.status_code, 302)
         item = MenuItem.objects.get()
         self.assertEqual((item.price, item.options.get().extra), (3550, 500))
+        self.assertEqual(item.picture, "")
         page = self.client.get(f"/admin/menu/menuitem/{item.pk}/change/")
         self.assertContains(page, 'value="35.50"')
 

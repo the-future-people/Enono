@@ -33,7 +33,12 @@ class MenuItem(models.Model):
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="items")
     name = models.CharField(max_length=80)
     price = models.PositiveIntegerField("price (pesewas)")
-    picture = models.CharField(max_length=20, choices=Picture, default=Picture.TOMATO_RICE)
+    picture = models.CharField(
+        max_length=20,
+        choices=Picture,
+        blank=True,
+        help_text="Empty: a plain plate. Cooks go by the picture, so choose one only if it fits.",
+    )
     sold_out_at = models.ManyToManyField(Branch, blank=True, related_name="sold_out_items")
     position = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True, help_text="Off: taken off the menu.")
