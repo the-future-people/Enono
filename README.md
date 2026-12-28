@@ -41,3 +41,26 @@ If another program uses one of those ports, set `SERVER_PORT` or `WEB_PORT` in `
 `docker compose down --volumes` also **deletes the local database**.
 
 `compose.yaml` is for local work only. Other settings are listed in `.env.example`.
+
+## Where things are
+
+- `business/`: the eatery, its branches and tax rates
+- `people/`: staff, roles, sign-in and manager PINs
+- `menu/`: categories, items and their options
+- `sales/`: orders, payments, cancellations and shifts. The rules are in `sales/services.py`.
+
+The owner changes the menu, staff, branches and tax at `/admin/`. `manage.py seed_demo` adds the
+sample menu and staff from the mockup, on a local computer only.
+
+## Putting it online
+
+The `Dockerfile` is what Railway builds. Each start updates the database first. It needs:
+
+| Variable | Value |
+| --- | --- |
+| `SECRET_KEY` | A long random text |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
+| `WEB_ORIGINS` | The frontend's address, such as `https://enono.vercel.app` |
+| `OWNER_USERNAME`, `OWNER_PASSWORD` | The first owner sign-in, 10 characters or more. Remove them after the first start. |
+
+Set the health check path to `/api/health`.

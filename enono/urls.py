@@ -3,6 +3,9 @@ from django.db import connection
 from django.http import JsonResponse
 from django.urls import path
 
+from people import views as people
+from sales import views as sales
+
 
 def health(request):
     connection.ensure_connection()
@@ -12,4 +15,13 @@ def health(request):
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/health", health),
+    path("api/sign-in", people.sign_in),
+    path("api/sign-out", people.sign_out),
+    path("api/start", sales.start),
+    path("api/shifts", sales.open_shift),
+    path("api/shifts/<uuid:pk>/close", sales.close_shift),
+    path("api/shifts/<uuid:pk>/explain", sales.explain_shift),
+    path("api/orders", sales.orders),
+    path("api/orders/<uuid:pk>/status", sales.move_order),
+    path("api/orders/<uuid:pk>/cancel", sales.cancel_order),
 ]
