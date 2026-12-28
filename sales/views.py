@@ -13,7 +13,7 @@ from people.models import User
 from people.views import user_json
 
 from . import services
-from .models import Order, Shift
+from .models import Order, OrderEvent, Shift
 from .serializers import (
     STOP_SHOWN,
     ApprovalInput,
@@ -140,13 +140,16 @@ def orders(request):
         return order_response(user, services.place_order(user, read(OrderInput, request)))
 
     # Today's orders, plus any left unfinished around midnight.
+    today = timezone.localdate()
     recent = Q(placed_at__gte=timezone.now() - timedelta(hours=24)) & ~Q(status__in=FINISHED)
     found = load_orders().filter(branch=user.branch)
     if user.role == User.Role.KITCHEN:
         stopped = Q(cancellation__at__gte=timezone.now() - STOP_SHOWN)
-        found = found.filter(recent | stopped)
+        handed_out = OrderEvent.objects.filter(status=Order.Status.COMPLETED, at__date=today)
+        collected = Q(status=Order.Status.COMPLETED, pk__in=handed_out.values("order"))
+        found = found.filter(recent | stopped | collected)
     else:
-        found = found.filter(Q(business_date=timezone.localdate()) | recent)
+        found = found.filter(Q(business_date=today) | recent)
     return Response([order_json(order, with_money=user.can_sell) for order in found])
 
 

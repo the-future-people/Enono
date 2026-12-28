@@ -9,7 +9,7 @@ from business.models import Branch, Business
 from menu.models import Category, Extra, MenuItem
 from people.models import Device, DeviceSession, User
 
-from .models import Cancellation, Order, Payment, Shift
+from .models import Cancellation, Order, OrderEvent, Payment, Shift
 
 PIN = "482913"
 
@@ -183,9 +183,7 @@ class SellingTests(SalesTestCase):
         for _ in range(2):  # A second tap on a slow connection changes nothing.
             self.ok(self.kwame, "post", path, {"status": "preparing"})
         self.ok(self.kwame, "post", path, {"status": "ready"})
-        self.refused(self.kwame, "post", path, {"status": "completed"}, status=403)
         self.ok(self.yaw, "post", path, {"status": "completed"})
-        self.assertEqual(self.ok(self.kwame, "get", "orders"), [])
         self.assertEqual(Order.objects.get().events.count(), 4)
 
     def test_a_cook_can_put_an_order_back(self):
@@ -206,11 +204,36 @@ class SellingTests(SalesTestCase):
         self.ok(self.kwame, "post", path, {"status": "ready"})
         self.ok(self.yaw, "post", path, {"status": "completed"})
         self.refused(self.kwame, "post", path, back_to_cooking)
+        self.ok(self.kwame, "post", path, {"status": "ready", "back": True})
         steps = Order.objects.get().events.values_list("status", flat=True)
         self.assertEqual(
             " ".join(steps),
-            "accepted preparing accepted preparing ready preparing ready completed",
+            "accepted preparing accepted preparing ready preparing ready completed ready",
         )
+
+    def test_a_collected_order_goes_to_the_kitchens_history_for_the_day(self):
+        path = f"orders/{self.sell(self.yaw, self.shift)['id']}/status"
+        self.refused(self.kwame, "post", path, {"status": "completed"})
+        for status in ("preparing", "ready", "completed"):
+            data = self.ok(self.kwame, "post", path, {"status": status})
+        event = Order.objects.get().events.last()
+        self.assertEqual(data["collectedAt"], event.at)
+        [seen] = self.ok(self.kwame, "get", "orders")
+        self.assertEqual((seen["status"], seen["collectedAt"]), ("completed", event.at))
+
+        # Placed before midnight and collected after it still counts as today.
+        day_before = timezone.localdate() - timedelta(days=1)
+        Order.objects.update(business_date=day_before)
+        self.assertEqual(len(self.ok(self.kwame, "get", "orders")), 1)
+        OrderEvent.objects.update(at=timezone.now() - timedelta(days=1))
+        self.assertEqual(self.ok(self.kwame, "get", "orders"), [])
+
+    def test_an_order_put_back_from_history_is_ready_again(self):
+        path = f"orders/{self.sell(self.yaw, self.shift)['id']}/status"
+        for status in ("preparing", "ready", "completed"):
+            self.ok(self.kwame, "post", path, {"status": status})
+        data = self.ok(self.kwame, "post", path, {"status": "ready", "back": True})
+        self.assertEqual((data["status"], data["collectedAt"]), ("ready", ""))
 
     def test_the_kitchen_gets_a_picture_of_each_dish(self):
         MenuItem.objects.update(picture="waakye")

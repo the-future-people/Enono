@@ -27,12 +27,13 @@ STEPS = [
 # Managers may do both.
 STEPS_BY_ROLE = {
     User.Role.CASHIER: {Order.Status.ACCEPTED, Order.Status.COMPLETED},
-    User.Role.KITCHEN: {Order.Status.PREPARING, Order.Status.READY},
+    User.Role.KITCHEN: {Order.Status.PREPARING, Order.Status.READY, Order.Status.COMPLETED},
 }
-# A wrong tap in the kitchen can be put back, until the order is handed over.
+# A wrong tap can be put back.
 STEPS_BACK = {
     Order.Status.PREPARING: Order.Status.ACCEPTED,
     Order.Status.READY: Order.Status.PREPARING,
+    Order.Status.COMPLETED: Order.Status.READY,
 }
 
 
@@ -318,7 +319,8 @@ def move_order(user, order_id, status, back=False):
         else STEPS.index(status) == STEPS.index(order.status) + 1
     )
     if not allowed:
-        raise ValidationError(f"This order is {order.status} now.")
+        now = "collected" if order.status == Order.Status.COMPLETED else order.status
+        raise ValidationError(f"This order is {now} now.")
     order.status = status
     order.save(update_fields=["status"])
     OrderEvent.objects.create(order=order, status=status, by=user)
@@ -327,7 +329,7 @@ def move_order(user, order_id, status, back=False):
 
 @transaction.atomic
 def cancel_order(user, approver, order_id, reason):
-    """Cancel an order that hasn't been handed over, giving back what was paid."""
+    """Cancel an order that hasn't been collected, giving back what was paid."""
     # Lock shifts before the order, as a sale does, so the two can't deadlock.
     order_shift = Order.objects.filter(pk=order_id).values("shift_id")
     open_shifts = list(
@@ -339,7 +341,7 @@ def cancel_order(user, approver, order_id, reason):
     if order.status == Order.Status.CANCELLED:
         return order
     if order.status == Order.Status.COMPLETED:
-        raise ValidationError("This order was already handed over.")
+        raise ValidationError("This order was already collected.")
 
     paid = list(order.payments.order_by().values("method").annotate(sum=Sum("amount")))
     if paid and not open_shifts:

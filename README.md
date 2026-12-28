@@ -64,8 +64,12 @@ sample menu and staff from the mockup, on a local computer only.
 
 ## The kitchen
 
-- Cooks move an order from To start to Cooking to Ready, and can put it back one step until it is
-  handed over. Each move is kept with the order, with who made it.
+- An order goes from New Orders to Preparing to Ready. A cook opens a new order to see it in full
+  before starting it.
+- Once the customer or waiter has the food, someone in the kitchen or at the till taps Collected.
+  The order then moves to History, which shows what was collected today.
+- The kitchen screen can put a step back for a few seconds after a wrong tap. Every move is kept
+  with the order, with who made it.
 - A cancelled order stays on the kitchen screen for up to 2 hours, until a cook taps OK.
 - Each dish shows the picture chosen for it on the menu at `/admin/`, or a
   plain plate if none is.

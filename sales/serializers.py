@@ -117,6 +117,13 @@ def stopped_at(order):
     return before[-1] if before and before[-1] != Order.Status.NEW else ""
 
 
+def collected_at(order):
+    """When the customer got it. The last time counts, if it was put back in between."""
+    if order.status != Order.Status.COMPLETED:
+        return ""
+    return [event.at for event in order.events.all() if event.status == order.status][-1]
+
+
 def order_json(order, with_money):
     data = {
         "id": str(order.pk),
@@ -125,6 +132,7 @@ def order_json(order, with_money):
         "service": order.service,
         "status": order.status,
         "stoppedAt": stopped_at(order),
+        "collectedAt": collected_at(order),
         "table": order.table,
         "name": order.name,
         "note": order.note,
