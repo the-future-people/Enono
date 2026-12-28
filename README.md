@@ -45,12 +45,22 @@ If another program uses one of those ports, set `SERVER_PORT` or `WEB_PORT` in `
 ## Where things are
 
 - `business/`: the eatery, its branches and tax rates
-- `people/`: staff, roles, sign-in and manager PINs
+- `people/`: staff, roles, devices, sign-in and manager PINs. The rules are in `people/auth.py`.
 - `menu/`: categories, items and their options
 - `sales/`: orders, payments, cancellations and shifts. The rules are in `sales/services.py`.
 
 The owner changes the menu, staff, branches and tax at `/admin/`. `manage.py seed_demo` adds the
 sample menu and staff from the mockup, on a local computer only.
+
+## Signing in
+
+- **Devices**: a new till or kitchen screen works only after the owner signs in on it and approves
+  it. Switch a lost one off under Devices at `/admin/`, and everyone on it is signed out.
+- **Staff** tap their name, then enter a 4-number PIN. Five wrong tries lock the person.
+- **Managers** also have a 6-number PIN. At the till it approves cancellations, unlocks a
+  person and sets a new PIN. Each unlock and new PIN is listed under PIN changes at `/admin/`.
+- **The owner** uses a username and password, and sets the managers' PINs at `/admin/`. To replace
+  a lost password: `docker compose exec server python manage.py changepassword <username>`.
 
 ## Putting it online
 

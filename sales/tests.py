@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from business.models import Branch, Business
 from menu.models import Category, MenuItem
-from people.models import DeviceSession, User
+from people.models import Device, DeviceSession, User
 
 from .models import Cancellation, Order, Payment, Shift
 
@@ -23,6 +23,9 @@ class SalesTestCase(TestCase):
         self.efua.set_pin(PIN)
         self.efua.save()
         self.kwame = self.person("kwame", "kitchen")
+        self.device = Device.objects.create(
+            name="Till", branch=self.branch, approved_by=self.person("boss", "owner")
+        )
         self.jollof = MenuItem.objects.create(
             category=Category.objects.create(name="Rice"), name="Jollof rice", price=4000
         )
@@ -33,7 +36,8 @@ class SalesTestCase(TestCase):
 
     def call(self, user, method, path, data=None):
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION=f"Bearer {DeviceSession.start(user)}")
+        token = DeviceSession.start(user, None if user.role == "owner" else self.device)
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
         return getattr(client, method)(f"/api/{path}", data, format="json")
 
     def ok(self, user, method, path, data=None):
