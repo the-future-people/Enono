@@ -313,7 +313,7 @@ class MomoTests(SalesTestCase):
         data = self.ok(self.yaw, "post", "orders", self.momo(reference=self.ID))
         self.assertEqual((data["payments"][0]["reference"], data["review"]), (self.ID, ""))
         used = self.ok(self.yaw, "post", "momo/check", {"reference": self.ID})["usedOn"]
-        self.assertTrue(used.startswith("order 1, today at "), used)
+        self.assertRegex(used, r"^order 1, today at \d{1,2}:\d\d [AP]M$")
         self.refused(self.yaw, "post", "momo/check", {"reference": "12 34"})
         self.refused(self.kwame, "post", "momo/check", {"reference": self.ID}, status=403)
 

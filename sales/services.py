@@ -6,6 +6,7 @@ from django.core import signing
 from django.db import transaction
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
+from django.utils.dateformat import format as date_text
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from business.models import Branch, Business, TaxRule
@@ -183,7 +184,7 @@ def used_on(reference):
         return None
     at = timezone.localtime(order.placed_at)
     day = "today" if at.date() == timezone.localdate() else f"on {at.day} {at:%b %Y}"
-    return f"order {order.number}, {day} at {at:%H:%M}"
+    return f"order {order.number}, {day} at {date_text(at, 'g:i A')}"
 
 
 def _build_payments(order_id, payments):

@@ -9,6 +9,7 @@ import uuid
 
 from django.db import models
 from django.db.models import Q, Sum
+from django.utils.dateformat import format as date_text
 
 from business.models import Branch
 from menu.models import MenuItem
@@ -36,7 +37,7 @@ class Shift(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.cashier}, {self.opened_at:%d %b %Y %H:%M}"
+        return f"{self.cashier}, {date_text(self.opened_at, 'j M Y, g:i A')}"
 
     def taken(self):
         """Money kept per method, worked out from the payments so a late sale still counts."""
