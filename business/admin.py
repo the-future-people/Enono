@@ -1,10 +1,20 @@
+from django import forms
 from django.contrib import admin
 
+from .forms import CedisField
 from .models import Branch, Business, TaxRule
+
+
+class BusinessForm(forms.ModelForm):
+    expense_limit = CedisField(
+        label="Expense limit (GH₵)",
+        help_text=Business._meta.get_field("expense_limit").help_text,
+    )
 
 
 @admin.register(Business)
 class BusinessAdmin(admin.ModelAdmin):
+    form = BusinessForm
     list_display = ["name", "tin", "vat_registered", "prices_include_tax"]
 
     def has_add_permission(self, request):

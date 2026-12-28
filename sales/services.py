@@ -14,6 +14,7 @@ from business.tax import work_out
 from menu.models import Extra, MenuItem, Option
 from people.models import User
 
+from .days import day_on, open_today
 from .models import Cancellation, Order, OrderEvent, OrderLine, Payment, Shift
 
 CLOCK_SLACK = timedelta(minutes=5)
@@ -55,6 +56,7 @@ def open_shift(user, shift_id, opening_float):
     return Shift.objects.create(
         id=shift_id,
         branch=user.branch,
+        day=open_today(user.branch),
         cashier=user,
         opened_at=timezone.now(),
         opening_float=opening_float,
@@ -71,10 +73,18 @@ def _own_shift(user, shift_id):
 
 @transaction.atomic
 def close_shift(user, shift_id, counted_cash):
-    shift = _own_shift(user, shift_id)
+    """Count a drawer: your own, or as a manager that of someone who has left."""
+    if user.is_manager:
+        shifts = Shift.objects.select_for_update().filter(branch=user.branch_id)
+        shift = shifts.filter(pk=shift_id).first()
+        if not shift:
+            raise NotFound("That shift doesn't exist.")
+    else:
+        shift = _own_shift(user, shift_id)
     if not shift.closed_at:  # A retry after a lost reply keeps the first count.
         shift.closed_at = timezone.now()
         shift.counted_cash = counted_cash
+        shift.counted_by = user
         shift.save()
     return shift
 
@@ -224,8 +234,8 @@ def add_reference(user, order_id, reference):
     return order
 
 
-def next_number(branch, day):
-    last = Order.objects.filter(branch=branch, business_date=day).aggregate(last=Max("number"))
+def next_number(branch, date):
+    last = Order.objects.filter(day__branch=branch, day__date=date).aggregate(last=Max("number"))
     return (last["last"] or 0) + 1
 
 
@@ -241,9 +251,9 @@ def place_order(user, data):
 
     rows, problems = _build_lines(data["lines"])
     placed_at = _sold_at(data["placedAt"], shift)
-    day = timezone.localdate(placed_at)
+    date = timezone.localdate(placed_at)
     net, taxes, total, tax_problems = _work_out_tax(
-        sum(row.unit_price * row.quantity for row in rows), data["total"], day
+        sum(row.unit_price * row.quantity for row in rows), data["total"], date
     )
     problems += tax_problems
     if sum(payment["amount"] for payment in data["payments"]) != total:
@@ -256,16 +266,17 @@ def place_order(user, data):
     # Holding the branch row hands out numbers one at a time. Another till may have
     # used this one while this till was offline.
     Branch.objects.select_for_update().get(pk=shift.branch_id)
+    day = day_on(shift.branch, date)
     number = data["number"]
-    if Order.objects.filter(branch=shift.branch, business_date=day, number=number).exists():
-        number = next_number(shift.branch, day)
+    if Order.objects.filter(day=day, number=number).exists():
+        number = next_number(shift.branch, date)
         if data["numberShown"]:
             problems.append(f"Its receipt may say order {data['number']}.")
 
     order = Order.objects.create(
         id=data["id"],
         branch=shift.branch,
-        business_date=day,
+        day=day,
         number=number,
         service=data["service"],
         status=Order.Status.ACCEPTED,
@@ -286,7 +297,8 @@ def place_order(user, data):
     OrderLine.objects.bulk_create(rows)
     OrderEvent.objects.create(order=order, status=order.status, by=user)
     for payment in payments:
-        payment.order, payment.shift, payment.taken_by, payment.at = order, shift, user, placed_at
+        payment.order, payment.day, payment.shift = order, day, shift
+        payment.taken_by, payment.at = user, placed_at
     Payment.objects.bulk_create(payments)
     return order
 
@@ -351,9 +363,12 @@ def cancel_order(user, approver, order_id, reason):
     shift = next((s for s in open_shifts if s.cashier_id == user.pk), None) or next(
         iter(open_shifts), None
     )
+    # It counts on the day the money goes back, whenever the sale was.
+    day = open_today(order.branch)
     for row in paid:
         Payment.objects.create(
             order=order,
+            day=day,
             shift=shift,
             method=row["method"],
             amount=-row["sum"],
@@ -362,6 +377,7 @@ def cancel_order(user, approver, order_id, reason):
         )
     Cancellation.objects.create(
         order=order,
+        day=day,
         reason=reason,
         refunded=sum(row["sum"] for row in paid),
         requested_by=user,

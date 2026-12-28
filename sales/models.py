@@ -1,8 +1,11 @@
-"""Orders, money and shifts.
+"""Days, orders, money and shifts.
 
 Every amount is whole pesewas. An order carries an ID made on the till, so sending
 it twice can never record it twice. Nothing is deleted: a cancelled order stays, and
 the money given back is a new payment below zero.
+
+Everything belongs to a day. Weeks, months and years are worked out from its date, because a
+week can cross two months.
 """
 
 import uuid
@@ -16,14 +19,67 @@ from menu.models import MenuItem
 from people.models import User
 
 
+class Day(models.Model):
+    """One day at one branch. It is made when the first thing happens on it."""
+
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name="days")
+    date = models.DateField()
+
+    class Meta:
+        ordering = ["-date"]
+        constraints = [models.UniqueConstraint(fields=["branch", "date"], name="one_day_per_date")]
+
+    def __str__(self):
+        return date_text(self.date, "D j M Y")
+
+
+class DayClosing(models.Model):
+    """The count at the end of a day. Opening the day again ends it, but keeps it."""
+
+    day = models.ForeignKey(Day, on_delete=models.PROTECT, related_name="closings")
+    closed_at = models.DateTimeField()
+    closed_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    counted_cash = models.PositiveBigIntegerField(help_text="Without the drawers' starting cash.")
+    expected_cash = models.BigIntegerField()
+    explanation = models.CharField(max_length=300, blank=True)
+    totals = models.JSONField(help_text="What the sheet said when the day was closed.")
+    reopened_at = models.DateTimeField(null=True, blank=True)
+    reopened_by = models.ForeignKey(
+        User, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    reopen_reason = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["day"], condition=Q(reopened_at__isnull=True), name="one_closing_per_day"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.day}, closed"
+
+
 class Shift(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name="shifts")
+    day = models.ForeignKey(
+        Day, on_delete=models.PROTECT, related_name="shifts", help_text="The day it was opened."
+    )
     cashier = models.ForeignKey(User, on_delete=models.PROTECT, related_name="shifts")
     opened_at = models.DateTimeField()
     opening_float = models.PositiveIntegerField()
     closed_at = models.DateTimeField(null=True, blank=True)
     counted_cash = models.PositiveIntegerField(null=True, blank=True)
+    counted_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="A manager, when the cashier left without counting.",
+    )
     explanation = models.CharField(max_length=300, blank=True)
 
     class Meta:
@@ -45,7 +101,11 @@ class Shift(models.Model):
         return dict.fromkeys(Payment.Method.values, 0) | {row["method"]: row["sum"] for row in sums}
 
     def expected_cash(self):
-        return self.opening_float + self.taken()[Payment.Method.CASH]
+        return self.opening_float + self.taken()[Payment.Method.CASH] - self.spent()
+
+    def spent(self):
+        """Cash paid out of this drawer."""
+        return self.expenses.filter(voided_at=None).aggregate(sum=Sum("amount"))["sum"] or 0
 
 
 class Order(models.Model):
@@ -68,7 +128,7 @@ class Order(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name="orders")
-    business_date = models.DateField()
+    day = models.ForeignKey(Day, on_delete=models.PROTECT, related_name="orders")
     number = models.PositiveIntegerField(help_text="Starts at 1 each day.")
     channel = models.CharField(max_length=10, choices=Channel, default=Channel.COUNTER)
     service = models.CharField(max_length=10, choices=Service)
@@ -101,13 +161,11 @@ class Order(models.Model):
     class Meta:
         ordering = ["-placed_at"]
         constraints = [
-            models.UniqueConstraint(
-                fields=["branch", "business_date", "number"], name="order_number_per_day"
-            )
+            models.UniqueConstraint(fields=["day", "number"], name="order_number_per_day")
         ]
 
     def __str__(self):
-        return f"Order {self.number}, {self.business_date:%d %b %Y}"
+        return f"Order {self.number}, {self.day}"
 
 
 class OrderLine(models.Model):
@@ -151,6 +209,12 @@ class Payment(models.Model):
         CARD = "card"
 
     order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="payments")
+    day = models.ForeignKey(
+        Day,
+        on_delete=models.PROTECT,
+        related_name="payments",
+        help_text="For money given back, the day it was given back.",
+    )
     shift = models.ForeignKey(
         Shift, on_delete=models.PROTECT, null=True, blank=True, related_name="payments"
     )
@@ -189,6 +253,7 @@ class Payment(models.Model):
 
 class Cancellation(models.Model):
     order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name="cancellation")
+    day = models.ForeignKey(Day, on_delete=models.PROTECT, related_name="cancellations")
     reason = models.CharField(max_length=200)
     refunded = models.PositiveBigIntegerField()
     requested_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
@@ -197,3 +262,90 @@ class Cancellation(models.Model):
 
     def __str__(self):
         return self.reason
+
+
+class Expense(models.Model):
+    """Money paid out. A mistake is crossed out and stops counting, but is never deleted."""
+
+    class Kind(models.TextChoices):
+        INGREDIENTS = "ingredients"
+        GAS = "gas"
+        TRANSPORT = "transport"
+        REPAIRS = "repairs"
+        STAFF = "staff"
+        OTHER = "other"
+
+    class Method(models.TextChoices):
+        CASH = "cash"
+        MOMO = "momo", "Mobile money"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    day = models.ForeignKey(Day, on_delete=models.PROTECT, related_name="expenses")
+    what = models.CharField(max_length=200)
+    kind = models.CharField(max_length=20, choices=Kind)
+    amount = models.PositiveBigIntegerField()
+    method = models.CharField(max_length=10, choices=Method)
+    shift = models.ForeignKey(
+        Shift,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="expenses",
+        help_text="Whose drawer the cash came out of.",
+    )
+    added_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    approved_by = models.ForeignKey(
+        User, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    at = models.DateTimeField(auto_now_add=True)
+    voided_at = models.DateTimeField("crossed out at", null=True, blank=True)
+    voided_by = models.ForeignKey(
+        User, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    void_reason = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        ordering = ["at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(method="cash", shift__isnull=False)
+                | Q(method="momo", shift__isnull=True),
+                name="cash_expense_has_a_drawer",
+            )
+        ]
+
+    def __str__(self):
+        return self.what
+
+
+class Comment(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    day = models.ForeignKey(Day, on_delete=models.PROTECT, related_name="comments")
+    text = models.CharField(max_length=300)
+    by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["at"]
+
+    def __str__(self):
+        return self.text
+
+
+class Correction(models.Model):
+    """Puts right an earlier day that is closed. It counts on the day it is written."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    day = models.ForeignKey(Day, on_delete=models.PROTECT, related_name="corrections")
+    for_day = models.ForeignKey(Day, on_delete=models.PROTECT, related_name="corrected_by")
+    text = models.CharField(max_length=300)
+    amount = models.BigIntegerField(help_text="Below zero when money went out.")
+    method = models.CharField(max_length=10, choices=Expense.Method, blank=True)
+    by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["at"]
+
+    def __str__(self):
+        return self.text

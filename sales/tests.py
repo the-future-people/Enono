@@ -9,7 +9,7 @@ from business.models import Branch, Business
 from menu.models import Category, Extra, MenuItem
 from people.models import Device, DeviceSession, User
 
-from .models import Cancellation, Order, OrderEvent, Payment, Shift
+from .models import Cancellation, Day, Order, OrderEvent, Payment, Shift
 
 PIN = "482913"
 
@@ -154,7 +154,7 @@ class SellingTests(SalesTestCase):
 
     def test_till_clock_in_the_future_is_corrected(self):
         self.sell(self.yaw, self.shift, placedAt=(timezone.now() + timedelta(days=400)).isoformat())
-        self.assertEqual(Order.objects.get().business_date, timezone.localdate())
+        self.assertEqual(Order.objects.get().day.date, timezone.localdate())
 
     def test_who_can_sell(self):
         self.refused(self.akosua, "post", "orders", self.sale(self.shift), status=404)
@@ -223,7 +223,7 @@ class SellingTests(SalesTestCase):
 
         # Placed before midnight and collected after it still counts as today.
         day_before = timezone.localdate() - timedelta(days=1)
-        Order.objects.update(business_date=day_before)
+        Order.objects.update(day=Day.objects.create(branch=self.branch, date=day_before))
         self.assertEqual(len(self.ok(self.kwame, "get", "orders")), 1)
         OrderEvent.objects.update(at=timezone.now() - timedelta(days=1))
         self.assertEqual(self.ok(self.kwame, "get", "orders"), [])
@@ -438,6 +438,7 @@ class ShiftTests(SalesTestCase):
             closed["result"],
             {
                 "taken": {"cash": 4500, "momo": 0, "card": 0},
+                "expenses": 0,
                 "expectedCash": 24500,
                 "countedCash": 24000,
             },

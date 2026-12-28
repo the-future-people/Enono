@@ -47,7 +47,8 @@ If another program uses one of those ports, set `SERVER_PORT` or `WEB_PORT` in `
 - `business/`: the eatery, its branches and tax rates
 - `people/`: staff, roles, devices, sign-in and manager PINs. The rules are in `people/auth.py`.
 - `menu/`: categories, items, their options and extras
-- `sales/`: orders, payments, cancellations and shifts. The rules are in `sales/services.py`.
+- `sales/`: days, orders, payments, cancellations, shifts and expenses. The rules are in
+  `sales/services.py`, and those for a day in `sales/days.py`.
 
 The owner changes the menu, staff, branches and tax at `/admin/`. `manage.py seed_demo` adds the
 sample menu and staff from the mockup, on a local computer only.
@@ -84,6 +85,26 @@ sample menu and staff from the mockup, on a local computer only.
   orders. Without a connection the sale goes through, and a repeated ID is marked for review once
   it arrives. To list the sales still waiting for an ID, use the filter on Orders at `/admin/`.
 - The kitchen sees the table, the name and the extras, but never the phone number or the money.
+
+## The day sheet
+
+- Every shift, sale, refund, expense and comment belongs to a **day**. The day opens with the first
+  shift. Weeks (Monday to Sunday), months and years are worked out from its date.
+- A refund counts on the day the money goes back, not on the day of the sale.
+- **Expenses** come out of a cashier's drawer or mobile money. A cashier needs a manager's PIN
+  above the expense limit, which the owner sets under Business at `/admin/`. A mistake is crossed
+  out and stops counting, but stays on the sheet.
+- **Closing**: every shift is counted first, by its cashier or by a manager if they have left. Then
+  a manager or the owner counts the day's cash, without the starting cash. A difference needs a
+  reason.
+- A closed day is locked. Today can be opened again with a reason. For an earlier day, a correction
+  goes on today's sheet, and each day shows the other. A correction changes what is left from the
+  day, but not the cash that should be in the drawers.
+- If a day wasn't closed, managers and the owner see a bar until it is, and selling goes on under
+  the new day. The owner also sees it from 11 PM on the same day.
+- A sale that arrives after its day was closed counts on that day and is listed there. The saved
+  count doesn't change.
+- A cashier sees only their own expenses and comments, never the totals.
 
 ## Putting it online
 

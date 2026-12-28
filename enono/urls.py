@@ -1,10 +1,13 @@
 from django.contrib import admin
 from django.db import connection
 from django.http import JsonResponse
-from django.urls import path
+from django.urls import path, register_converter
 
 from people import views as people
+from sales import day_views as days
 from sales import views as sales
+
+register_converter(days.DateConverter, "date")
 
 
 def health(request):
@@ -29,6 +32,14 @@ urlpatterns = [
     path("api/orders/<uuid:pk>/status", sales.move_order),
     path("api/orders/<uuid:pk>/cancel", sales.cancel_order),
     path("api/orders/<uuid:pk>/reference", sales.add_reference),
+    path("api/days", days.totals),
+    path("api/days/<date:date>", days.sheet),
+    path("api/days/<date:date>/expenses", days.add_expense),
+    path("api/days/<date:date>/comments", days.add_comment),
+    path("api/days/<date:date>/corrections", days.add_correction),
+    path("api/days/<date:date>/close", days.close),
+    path("api/days/<date:date>/reopen", days.reopen),
+    path("api/expenses/<uuid:pk>/void", days.void_expense),
     path("api/momo/check", sales.check_reference),
     path("api/momo/approve", sales.approve_momo),
 ]

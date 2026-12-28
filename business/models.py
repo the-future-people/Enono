@@ -19,6 +19,11 @@ class Business(models.Model):
         help_text="On: the menu price is what the customer pays. Off: tax is added on top.",
     )
 
+    expense_limit = models.PositiveIntegerField(
+        default=10000,
+        help_text="Above this, a cashier needs a manager's PIN to record an expense.",
+    )
+
     class Meta:
         verbose_name_plural = "business"
 

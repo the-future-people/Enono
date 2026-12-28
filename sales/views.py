@@ -12,7 +12,7 @@ from people.auth import CanSell, WorksAtBranch, approver_for, approvers_at
 from people.models import User
 from people.views import user_json
 
-from . import services
+from . import days, services
 from .models import Order, OrderEvent, Shift
 from .serializers import (
     STOP_SHOWN,
@@ -58,6 +58,7 @@ def shift_json(shift):
     if shift.closed_at:
         data["result"] = {
             "taken": shift.taken(),
+            "expenses": shift.spent(),
             "expectedCash": shift.expected_cash(),
             "countedCash": shift.counted_cash,
         }
@@ -88,6 +89,7 @@ def start(request):
                 "name": business.name,
                 "tin": business.tin,
                 "pricesIncludeTax": business.prices_include_tax,
+                "expenseLimit": business.expense_limit,
                 "taxes": [{"name": rule.name, "rateBp": rule.rate_bp} for rule in rules],
             },
             "menu": menu_json(user.branch),
@@ -99,6 +101,8 @@ def start(request):
                 {"id": approver.pk, "name": approver.display_name}
                 for approver in approvers_at(user.branch)
             ],
+            "unclosed": days.first_unclosed(user.branch),
+            "dayClosed": days.is_closed(user.branch, today),
         }
     )
 
@@ -149,7 +153,7 @@ def orders(request):
         collected = Q(status=Order.Status.COMPLETED, pk__in=handed_out.values("order"))
         found = found.filter(recent | stopped | collected)
     else:
-        found = found.filter(Q(business_date=today) | recent)
+        found = found.filter(Q(day__date=today) | recent)
     return Response([order_json(order, with_money=user.can_sell) for order in found])
 
 
