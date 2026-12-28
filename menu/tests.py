@@ -3,7 +3,7 @@ from django.test import TestCase
 from business.models import Branch
 from people.models import User
 
-from .models import Category, MenuItem
+from .models import Category, Extra, MenuItem
 
 
 class MenuAdminTests(TestCase):
@@ -32,6 +32,12 @@ class MenuAdminTests(TestCase):
         self.assertEqual(item.picture, "")
         page = self.client.get(f"/admin/menu/menuitem/{item.pk}/change/")
         self.assertContains(page, 'value="35.50"')
+
+    def test_owner_adds_an_extra(self):
+        self.client.force_login(User.objects.create_superuser("boss", password="long-enough-pw"))
+        form = {"name": "Salad", "price": "5", "position": 0, "is_active": "on"}
+        self.assertEqual(self.client.post("/admin/menu/extra/add/", form).status_code, 302)
+        self.assertEqual(str(Extra.objects.get()), "Salad, GH₵ 5.00")
 
 
 class SoldOutTests(TestCase):

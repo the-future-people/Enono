@@ -16,11 +16,13 @@ from . import services
 from .models import Order, Shift
 from .serializers import (
     STOP_SHOWN,
+    ApprovalInput,
     CancelInput,
     CloseShiftInput,
     ExplanationInput,
     OpenShiftInput,
     OrderInput,
+    ReferenceInput,
     StatusInput,
     order_json,
 )
@@ -36,7 +38,7 @@ def read(serializer, request):
 
 def load_orders():
     return Order.objects.select_related("cancellation__approved_by").prefetch_related(
-        "lines__item", "payments", "events"
+        "lines__item", "payments__approved_by", "events"
     )
 
 
@@ -89,6 +91,7 @@ def start(request):
                 "taxes": [{"name": rule.name, "rateBp": rule.rate_bp} for rule in rules],
             },
             "menu": menu_json(user.branch),
+            "tables": [str(number + 1) for number in range(user.branch.table_count)],
             "shift": shift_json(shift) if shift else None,
             "lastShift": shift_json(last_shift) if last_shift else None,
             "nextNumber": {"date": today, "number": services.next_number(user.branch, today)},
@@ -163,3 +166,33 @@ def cancel_order(request, pk):
     return order_response(
         request.user, services.cancel_order(request.user, approver, pk, data["reason"])
     )
+
+
+# Mobile money
+
+
+@api_view(["POST"])
+@permission_classes([CanSell])
+def check_reference(request):
+    """Whether a transaction ID was used before, asked before the sale is made."""
+    return Response({"usedOn": services.used_on(read(ReferenceInput, request)["reference"])})
+
+
+@api_view(["POST"])
+@permission_classes([CanSell])
+def approve_momo(request):
+    data = read(ApprovalInput, request)
+    approver = approver_for(request.user, data["approver"], data["pin"])
+    return Response(
+        {
+            "approval": services.approve_momo(data["order"], approver),
+            "approvedBy": approver.display_name,
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([CanSell])
+def add_reference(request, pk):
+    reference = read(ReferenceInput, request)["reference"]
+    return order_response(request.user, services.add_reference(request.user, pk, reference))

@@ -1,10 +1,12 @@
 from django.db.models import Prefetch
 
-from .models import Category, MenuItem
+from .models import Category, Extra, MenuItem
 
 
 def menu_json(branch):
-    items = MenuItem.objects.filter(is_active=True).prefetch_related("options")
+    items = MenuItem.objects.filter(is_active=True).prefetch_related(
+        "options", Prefetch("extras", Extra.objects.filter(is_active=True))
+    )
     sold_out = set(branch.sold_out_items.values_list("pk", flat=True))
     return [
         {
@@ -20,6 +22,10 @@ def menu_json(branch):
                     "options": [
                         {"id": option.pk, "name": option.name, "extra": option.extra}
                         for option in item.options.all()
+                    ],
+                    "extras": [
+                        {"id": extra.pk, "name": extra.name, "price": extra.price}
+                        for extra in item.extras.all()
                     ],
                 }
                 for item in category.items.all()

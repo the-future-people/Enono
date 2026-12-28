@@ -17,11 +17,19 @@ class Amount(serializers.IntegerField):
         super().__init__(min_value=min_value, max_value=MAX_AMOUNT, **kwargs)
 
 
+class ExtraInput(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField(max_length=40)
+    price = Amount()
+
+
 class LineInput(serializers.Serializer):
     item = serializers.IntegerField()
     optionId = serializers.IntegerField(allow_null=True)
     name = serializers.CharField(max_length=80)
     option = serializers.CharField(max_length=60, allow_blank=True)
+    # A till that hasn't been updated yet sends none of the fields with a default.
+    extras = ExtraInput(many=True, default=list)
     unitPrice = Amount()
     quantity = serializers.IntegerField(min_value=1, max_value=999)
 
@@ -30,6 +38,11 @@ class PaymentInput(serializers.Serializer):
     method = serializers.ChoiceField(Payment.Method.choices)
     amount = Amount(min_value=1)
     given = Amount(allow_null=True, default=None)
+    # None: from a till that doesn't ask for it yet. Empty: it was asked for and left out.
+    reference = serializers.CharField(
+        max_length=40, allow_blank=True, allow_null=True, default=None
+    )
+    approval = serializers.CharField(max_length=400, allow_blank=True, default="")
 
     def validate(self, data):
         if data["given"] is not None and data["given"] < data["amount"]:
@@ -44,7 +57,9 @@ class OrderInput(serializers.Serializer):
     # Whether staff have already seen that number, and may have printed it.
     numberShown = serializers.BooleanField(default=False)
     service = serializers.ChoiceField(Order.Service.choices)
+    table = serializers.CharField(max_length=20, allow_blank=True, default="")
     name = serializers.CharField(max_length=80, allow_blank=True)
+    phone = serializers.CharField(max_length=20, allow_blank=True, default="")
     note = serializers.CharField(max_length=200, allow_blank=True)
     lines = LineInput(many=True, allow_empty=False)
     total = Amount()
@@ -62,6 +77,19 @@ class StatusInput(serializers.Serializer):
 
 class CancelInput(serializers.Serializer):
     reason = serializers.CharField(max_length=200)
+    approver = serializers.IntegerField(allow_null=True, default=None)
+    pin = serializers.CharField(max_length=20, allow_blank=True, default="")
+
+
+class ReferenceInput(serializers.Serializer):
+    reference = serializers.RegexField(
+        r"^[A-Z0-9]{6,20}$",
+        error_messages={"invalid": "A transaction ID has 6 to 20 letters and numbers."},
+    )
+
+
+class ApprovalInput(serializers.Serializer):
+    order = serializers.UUIDField()
     approver = serializers.IntegerField(allow_null=True, default=None)
     pin = serializers.CharField(max_length=20, allow_blank=True, default="")
 
@@ -97,6 +125,7 @@ def order_json(order, with_money):
         "service": order.service,
         "status": order.status,
         "stoppedAt": stopped_at(order),
+        "table": order.table,
         "name": order.name,
         "note": order.note,
         "placedAt": order.placed_at,
@@ -104,6 +133,7 @@ def order_json(order, with_money):
             {
                 "name": line.name,
                 "option": line.option,
+                "extras": [extra["name"] for extra in line.extras],
                 "quantity": line.quantity,
                 "picture": line.item.picture if line.item else "",
             }
@@ -114,12 +144,21 @@ def order_json(order, with_money):
         return data
     for line_data, line in zip(data["lines"], order.lines.all(), strict=True):
         line_data["total"] = line.unit_price * line.quantity
+        line_data["extrasTotal"] = line.quantity * sum(e["price"] for e in line.extras)
     cancellation = getattr(order, "cancellation", None)
     return data | {
+        "phone": order.phone,
         "total": order.total,
         "taxes": [{"name": tax["name"], "amount": tax["amount"]} for tax in order.taxes],
         "payments": [
-            {"method": payment.method, "amount": payment.amount, "given": payment.given}
+            {
+                "method": payment.method,
+                "amount": payment.amount,
+                "given": payment.given,
+                "reference": payment.reference,
+                "needsReference": payment.needs_reference,
+                "approvedBy": payment.approved_by.display_name if payment.approved_by else "",
+            }
             for payment in order.payments.all()
         ],
         "review": order.review,

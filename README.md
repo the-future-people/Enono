@@ -46,7 +46,7 @@ If another program uses one of those ports, set `SERVER_PORT` or `WEB_PORT` in `
 
 - `business/`: the eatery, its branches and tax rates
 - `people/`: staff, roles, devices, sign-in and manager PINs. The rules are in `people/auth.py`.
-- `menu/`: categories, items and their options
+- `menu/`: categories, items, their options and extras
 - `sales/`: orders, payments, cancellations and shifts. The rules are in `sales/services.py`.
 
 The owner changes the menu, staff, branches and tax at `/admin/`. `manage.py seed_demo` adds the
@@ -69,6 +69,17 @@ sample menu and staff from the mockup, on a local computer only.
 - A cancelled order stays on the kitchen screen for up to 2 hours, until a cook taps OK.
 - Each dish shows the picture chosen for it on the menu at `/admin/`, or a
   plain plate if none is.
+
+## Orders at the till
+
+- **Extras**, such as shito, are listed under Extras at `/admin/`, free or priced. Choose which
+  ones go with a dish on the dish itself. A sale keeps its own copy of their names and prices.
+- **Tables**: set how many a branch has on the branch. With 0, the till doesn't ask for one.
+- **Mobile money** needs the transaction ID from the payment message, and an ID can't be used
+  twice. A manager's PIN lets a sale through when the message is late or one payment covers two
+  orders. Without a connection the sale goes through, and a repeated ID is marked for review once
+  it arrives. To list the sales still waiting for an ID, use the filter on Orders at `/admin/`.
+- The kitchen sees the table, the name and the extras, but never the phone number or the money.
 
 ## Putting it online
 

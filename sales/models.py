@@ -78,7 +78,13 @@ class Order(models.Model):
     cashier = models.ForeignKey(
         User, on_delete=models.PROTECT, null=True, blank=True, related_name="orders"
     )
-    name = models.CharField(max_length=80, blank=True, help_text="The customer or the table.")
+    table = models.CharField(max_length=20, blank=True)
+    name = models.CharField(
+        max_length=80,
+        blank=True,
+        help_text="The customer. Orders from before there was a table field may have it here.",
+    )
+    phone = models.CharField(max_length=20, blank=True)
     note = models.CharField(max_length=200, blank=True)
 
     net = models.PositiveBigIntegerField()
@@ -109,7 +115,8 @@ class OrderLine(models.Model):
     # Copied from the menu when sold, so later changes there leave old sales alone.
     name = models.CharField(max_length=80)
     option = models.CharField(max_length=60, blank=True)
-    unit_price = models.PositiveIntegerField(help_text="With the option.")
+    extras = models.JSONField(default=list, blank=True, help_text="Name and price of each.")
+    unit_price = models.PositiveIntegerField(help_text="With the option and extras.")
     quantity = models.PositiveSmallIntegerField()
 
     class Meta:
@@ -151,7 +158,25 @@ class Payment(models.Model):
     given = models.PositiveBigIntegerField(
         null=True, blank=True, help_text="Cash handed over, before change."
     )
+    reference = models.CharField(
+        "transaction ID",
+        max_length=40,
+        blank=True,
+        db_index=True,
+        help_text="From the mobile money message.",
+    )
+    needs_reference = models.BooleanField(
+        "transaction ID missing", default=False, help_text="Sold before the message came."
+    )
     taken_by = models.ForeignKey(User, on_delete=models.PROTECT, null=True, related_name="+")
+    approved_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Let it through without a transaction ID, or with one used before.",
+    )
     at = models.DateTimeField()
 
     class Meta:

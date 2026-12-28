@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from business.models import Branch
-from menu.models import Category, MenuItem
+from menu.models import Category, Extra, MenuItem
 from people.models import User, check_sign_in_pin
 
 # The sample menu from the mockup. Prices are in cedis.
@@ -27,6 +27,18 @@ MENU = {
         ("Malt", 12, "dark_drink", []),
     ],
 }
+
+# Prices are in cedis. The real ones come from the eatery.
+EXTRAS = [
+    ("Shito", 0, ["Jollof rice", "Waakye", "Plain rice and stew", "Banku and tilapia"]),
+    ("Gari", 0, ["Waakye"]),
+    ("Pepper", 0, ["Banku and tilapia"]),
+    ("Salad", 5, ["Jollof rice", "Waakye", "Plain rice and stew"]),
+    ("Spaghetti", 5, ["Waakye"]),
+    ("Extra egg", 5, ["Jollof rice", "Waakye", "Plain rice and stew"]),
+    ("Plantain", 8, ["Jollof rice", "Plain rice and stew"]),
+    ("Wele", 8, ["Waakye"]),
+]
 
 
 def random_pin():
@@ -54,7 +66,8 @@ class Command(BaseCommand):
         if not settings.DEBUG:
             raise CommandError("Sample data is only for local work, with DEBUG=1.")
         if MenuItem.objects.exists() or User.objects.filter(username__in=[s[0] for s in STAFF]):
-            self.stdout.write("There is already a menu or sample staff, so nothing was added.")
+            self.stdout.write("There is already a menu or sample staff, so none was added.")
+            self.add_extras()
             self.give_pins()
             return
         branch = Branch.objects.order_by("pk").first()
@@ -70,6 +83,7 @@ class Command(BaseCommand):
                 )
                 for order, option in enumerate(options_):
                     row.options.create(name=option, position=order)
+        self.add_extras()
         MenuItem.objects.get(name="Plain rice and stew").sold_out_at.add(branch)
 
         password = f"enono-{secrets.randbelow(9000) + 1000}"
@@ -84,6 +98,16 @@ class Command(BaseCommand):
             self.stdout.write(f"Added an owner too. Username owner, password {password}")
         self.stdout.write("Added the sample menu and three sample staff.")
         self.give_pins()
+
+    def add_extras(self):
+        """Give the sample dishes that are on the menu something to add, if there is nothing yet."""
+        if Extra.objects.exists():
+            return
+        for position, (name, price, dishes) in enumerate(EXTRAS):
+            if items := MenuItem.objects.filter(name__in=dishes):
+                extra = Extra.objects.create(name=name, price=price * 100, position=position)
+                extra.items.set(items)
+        self.stdout.write(f"Added {Extra.objects.count()} sample extras, such as shito.")
 
     def give_pins(self):
         """Give the sample staff PINs, unless they have them, and show them this once."""

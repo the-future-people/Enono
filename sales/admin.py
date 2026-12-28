@@ -39,8 +39,16 @@ def cedis(amount):
 @admin.register(Order)
 class OrderAdmin(ReadOnly, admin.ModelAdmin):
     list_display = ["number", "placed_at", "branch", "cashier", "status", "amount", "review"]
-    list_filter = ["branch", "channel", "status", "business_date", "cashier"]
+    list_filter = [
+        "branch",
+        "channel",
+        "status",
+        "business_date",
+        "payments__needs_reference",
+        "cashier",
+    ]
     list_select_related = ["branch", "cashier"]
+    search_fields = ["name", "phone", "payments__reference"]
     inlines = [LineInline, PaymentInline, CancellationInline, EventInline]
 
     @admin.display(description="Total", ordering="total")

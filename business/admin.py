@@ -16,7 +16,7 @@ class BusinessAdmin(admin.ModelAdmin):
 
 @admin.register(Branch)
 class BranchAdmin(admin.ModelAdmin):
-    list_display = ["name", "phone", "address", "is_active"]
+    list_display = ["name", "phone", "address", "table_count", "is_active"]
 
     def has_delete_permission(self, request, obj=None):
         return False

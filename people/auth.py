@@ -105,7 +105,7 @@ def approvers_at(branch):
 
 
 def approver_for(user, approver_id, pin):
-    """Who approves a cancellation: a manager for themselves, or one typing a PIN at the till."""
+    """Who approves something: a manager for themselves, or one typing a PIN at the till."""
     if user.is_manager:
         return user
     return check_approver(user.branch, approver_id, pin)

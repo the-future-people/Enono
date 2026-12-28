@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from django.core import signing
 from django.db import transaction
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
@@ -9,7 +10,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 
 from business.models import Branch, Business, TaxRule
 from business.tax import work_out
-from menu.models import MenuItem, Option
+from menu.models import Extra, MenuItem, Option
 from people.models import User
 
 from .models import Cancellation, Order, OrderEvent, OrderLine, Payment, Shift
@@ -107,18 +108,29 @@ def _build_lines(lines):
     """
     items = MenuItem.objects.in_bulk([line["item"] for line in lines])
     options = Option.objects.in_bulk([line["optionId"] for line in lines if line["optionId"]])
+    extras = Extra.objects.in_bulk([extra["id"] for line in lines for extra in line["extras"]])
+    allowed = set(
+        MenuItem.extras.through.objects.filter(menuitem__in=items).values_list(
+            "menuitem_id", "extra_id"
+        )
+    )
     rows, problems = [], []
     for line in lines:
         item, option = items.get(line["item"]), options.get(line["optionId"])
+        added = [extra["id"] for extra in line["extras"]]
         price = item.price + (option.extra if option else 0) if item else None
         wrong_option = line["optionId"] and (not option or option.item_id != line["item"])
-        if price != line["unitPrice"] or wrong_option:
+        wrong_extra = any((line["item"], pk) not in allowed for pk in added)
+        if item and not wrong_extra:
+            price += sum(extras[pk].price for pk in added)
+        if price != line["unitPrice"] or wrong_option or wrong_extra:
             problems.append(f"{line['name'][:40]} was not sold at its menu price.")
         rows.append(
             OrderLine(
                 item=item,
                 name=item.name if item else line["name"],
                 option=line["option"],
+                extras=[{"name": e["name"], "price": e["price"]} for e in line["extras"]],
                 unit_price=line["unitPrice"],
                 quantity=line["quantity"],
             )
@@ -141,6 +153,73 @@ def _work_out_tax(subtotal, charged, day):
         for rule, amount in zip(rules, amounts, strict=True)
     ]
     return net, taxes, total, problems
+
+
+# Mobile money
+
+APPROVAL = "enono.momo"
+
+
+def approve_momo(order_id, approver):
+    """Proof that a manager let this one sale through. The till sends it along with the sale."""
+    return signing.dumps({"order": str(order_id), "approver": approver.pk}, salt=APPROVAL)
+
+
+def _approver_of(approval, order_id):
+    try:
+        proof = signing.loads(approval, salt=APPROVAL)
+    except signing.BadSignature:
+        return None
+    if proof["order"] != str(order_id):
+        return None
+    return User.objects.filter(pk=proof["approver"]).first()
+
+
+def used_on(reference):
+    """The order that already carries this transaction ID, in words."""
+    order = Order.objects.filter(payments__reference=reference).order_by("placed_at").first()
+    if not order:
+        return None
+    at = timezone.localtime(order.placed_at)
+    day = "today" if at.date() == timezone.localdate() else f"on {at.day} {at:%b %Y}"
+    return f"order {order.number}, {day} at {at:%H:%M}"
+
+
+def _build_payments(order_id, payments):
+    """Turn the till's payments into rows. The customer has paid, so none is refused here."""
+    rows, problems = [], []
+    for payment in payments:
+        reference, approval = payment["reference"], payment["approval"]
+        row = Payment(method=payment["method"], amount=payment["amount"], given=payment["given"])
+        if row.method == Payment.Method.MOMO and reference is not None:
+            row.reference = reference
+            row.needs_reference = not reference
+            row.approved_by = _approver_of(approval, order_id) if approval else None
+            used = reference and used_on(reference)
+            # Without a connection, the till can't know about other tills' sales.
+            if used and not row.approved_by:
+                problems.append(f"Its mobile money ID was already on {used}.")
+        rows.append(row)
+    return rows, problems
+
+
+@transaction.atomic
+def add_reference(user, order_id, reference):
+    """Record the transaction ID of a sale made before the message came."""
+    order = _order_for(user, order_id)
+    payment = order.payments.filter(method=Payment.Method.MOMO, amount__gt=0).first()
+    if not payment:
+        raise ValidationError("This order wasn't paid with mobile money.")
+    if payment.reference == reference:
+        return order
+    if not payment.needs_reference:
+        raise ValidationError("This order already has a transaction ID.")
+    if used := used_on(reference):
+        raise ValidationError(f"This ID is already on {used}.")
+    payment.reference = reference
+    payment.needs_reference = False
+    payment.save(update_fields=["reference", "needs_reference"])
+    return order
 
 
 def next_number(branch, day):
@@ -167,6 +246,8 @@ def place_order(user, data):
     problems += tax_problems
     if sum(payment["amount"] for payment in data["payments"]) != total:
         raise ValidationError("The payments don't add up to the total.")
+    payments, payment_problems = _build_payments(data["id"], data["payments"])
+    problems += payment_problems
     if shift.closed_at:
         problems.append("It arrived after its shift was closed.")
 
@@ -188,7 +269,9 @@ def place_order(user, data):
         status=Order.Status.ACCEPTED,
         shift=shift,
         cashier=user,
+        table=data["table"],
         name=data["name"],
+        phone=data["phone"],
         note=data["note"],
         net=net,
         taxes=taxes,
@@ -200,8 +283,9 @@ def place_order(user, data):
         row.order = order
     OrderLine.objects.bulk_create(rows)
     OrderEvent.objects.create(order=order, status=order.status, by=user)
-    for payment in data["payments"]:
-        Payment.objects.create(order=order, shift=shift, taken_by=user, at=placed_at, **payment)
+    for payment in payments:
+        payment.order, payment.shift, payment.taken_by, payment.at = order, shift, user, placed_at
+    Payment.objects.bulk_create(payments)
     return order
 
 

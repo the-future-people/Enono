@@ -15,6 +15,21 @@ class Category(models.Model):
         return self.name
 
 
+class Extra(models.Model):
+    """Something added on the side, such as shito. One extra can go with many items."""
+
+    name = models.CharField(max_length=40)
+    price = models.PositiveIntegerField("price (pesewas)", default=0)
+    position = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True, help_text="Off: the till stops offering it.")
+
+    class Meta:
+        ordering = ["position", "name"]
+
+    def __str__(self):
+        return f"{self.name}, GH₵ {self.price / 100:,.2f}" if self.price else f"{self.name}, free"
+
+
 class MenuItem(models.Model):
     class Picture(models.TextChoices):
         """The drawing on the till button. The till holds the colours."""
@@ -38,6 +53,9 @@ class MenuItem(models.Model):
         choices=Picture,
         blank=True,
         help_text="Empty: a plain plate. Cooks go by the picture, so choose one only if it fits.",
+    )
+    extras = models.ManyToManyField(
+        Extra, blank=True, related_name="items", help_text="What a customer can add to it."
     )
     sold_out_at = models.ManyToManyField(Branch, blank=True, related_name="sold_out_items")
     position = models.PositiveSmallIntegerField(default=0)

@@ -6,7 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from business.models import Branch, Business
-from menu.models import Category, MenuItem
+from menu.models import Category, Extra, MenuItem
 from people.models import Device, DeviceSession, User
 
 from .models import Cancellation, Order, Payment, Shift
@@ -217,6 +217,129 @@ class SellingTests(SalesTestCase):
         self.sell(self.yaw, self.shift)
         [seen] = self.ok(self.kwame, "get", "orders")
         self.assertEqual(seen["lines"][0]["picture"], "waakye")
+
+
+class OrderDetailTests(SalesTestCase):
+    def setUp(self):
+        super().setUp()
+        self.shift = self.open_shift(self.yaw)
+        self.shito = Extra.objects.create(name="Shito")
+        self.salad = Extra.objects.create(name="Salad", price=500)
+        self.jollof.extras.set([self.shito, self.salad])
+
+    def with_extras(self, *extras, unit_price):
+        sale = self.sale(self.shift)
+        sale["lines"][0] |= {
+            "unitPrice": unit_price,
+            "quantity": 2,
+            "extras": [{"id": e.pk, "name": e.name, "price": e.price} for e in extras],
+        }
+        total = unit_price * 2
+        return sale | {"total": total, "payments": [{"method": "cash", "amount": total}]}
+
+    def test_the_till_gets_extras_and_tables(self):
+        Extra.objects.create(name="Gone", is_active=False).items.add(self.jollof)
+        Branch.objects.update(table_count=3)
+        start = self.ok(self.yaw, "get", "start")
+        [item] = start["menu"][0]["items"]
+        self.assertEqual([extra["name"] for extra in item["extras"]], ["Salad", "Shito"])
+        self.assertEqual(start["tables"], ["1", "2", "3"])
+
+    def test_extras_are_kept_with_the_sale(self):
+        sale = self.with_extras(self.shito, self.salad, unit_price=5000)
+        data = self.ok(self.yaw, "post", "orders", sale)
+        self.assertEqual((data["total"], data["review"]), (10000, ""))
+        self.salad.delete()
+        [line] = self.ok(self.yaw, "get", "orders")[0]["lines"]
+        self.assertEqual((line["extras"], line["extrasTotal"]), (["Shito", "Salad"], 1000))
+
+    def test_an_extra_that_is_not_on_the_dish_is_marked(self):
+        wele = Extra.objects.create(name="Wele", price=800)
+        for extra, unit_price in ((wele, 5300), (self.salad, 4500)):
+            sale = self.with_extras(extra, unit_price=unit_price)
+            data = self.ok(self.yaw, "post", "orders", sale)
+            self.assertIn("not sold at its menu price", data["review"])
+
+    def test_the_kitchen_sees_the_table_and_extras_but_no_phone(self):
+        sale = self.with_extras(self.shito, unit_price=4500)
+        self.ok(self.yaw, "post", "orders", sale | {"table": "4", "phone": "0241234567"})
+        [seen] = self.ok(self.kwame, "get", "orders")
+        self.assertEqual((seen["table"], seen["lines"][0]["extras"]), ("4", ["Shito"]))
+        self.assertNotIn("0241234567", str(seen))
+        self.assertNotIn("extrasTotal", seen["lines"][0])
+        self.assertEqual(self.ok(self.yaw, "get", "orders")[0]["phone"], "0241234567")
+
+
+class MomoTests(SalesTestCase):
+    ID = "31846207715"
+
+    def setUp(self):
+        super().setUp()
+        self.shift = self.open_shift(self.yaw)
+
+    def momo(self, **payment):
+        payments = [{"method": "momo", "amount": 4500} | payment]
+        return self.sale(self.shift, payments=payments)
+
+    def approve(self, order, user=None, **data):
+        data = {"order": order, "approver": self.efua.pk, "pin": PIN} | data
+        return self.ok(user or self.yaw, "post", "momo/approve", data)["approval"]
+
+    def test_the_id_is_kept_and_found_again(self):
+        self.assertIsNone(self.ok(self.yaw, "post", "momo/check", {"reference": self.ID})["usedOn"])
+        data = self.ok(self.yaw, "post", "orders", self.momo(reference=self.ID))
+        self.assertEqual((data["payments"][0]["reference"], data["review"]), (self.ID, ""))
+        used = self.ok(self.yaw, "post", "momo/check", {"reference": self.ID})["usedOn"]
+        self.assertTrue(used.startswith("order 1, today at "), used)
+        self.refused(self.yaw, "post", "momo/check", {"reference": "12 34"})
+        self.refused(self.kwame, "post", "momo/check", {"reference": self.ID}, status=403)
+
+    def test_a_till_that_does_not_ask_yet_can_still_sell(self):
+        data = self.ok(self.yaw, "post", "orders", self.momo())
+        self.assertEqual((data["payments"][0]["needsReference"], data["review"]), (False, ""))
+
+    def test_a_repeated_id_from_offline_is_kept_and_marked(self):
+        self.ok(self.yaw, "post", "orders", self.momo(reference=self.ID))
+        data = self.ok(self.yaw, "post", "orders", self.momo(reference=self.ID))
+        self.assertIn("already on order 1, today", data["review"])
+
+    def test_a_manager_allows_one_payment_for_two_orders(self):
+        self.ok(self.yaw, "post", "orders", self.momo(reference=self.ID))
+        sale = self.momo(reference=self.ID)
+        sale["payments"][0]["approval"] = self.approve(sale["id"])
+        data = self.ok(self.yaw, "post", "orders", sale)
+        self.assertEqual((data["payments"][0]["approvedBy"], data["review"]), ("efua", ""))
+
+    def test_approval_needs_the_pin_and_counts_for_one_sale(self):
+        sale = self.momo(reference="")
+        wrong = {"order": sale["id"], "approver": self.efua.pk, "pin": "000000"}
+        self.refused(self.yaw, "post", "momo/approve", wrong)
+        for approval in (self.approve(str(uuid.uuid4())), "made-up"):
+            sale = self.momo(reference="", approval=approval)
+            data = self.ok(self.yaw, "post", "orders", sale)
+            self.assertEqual(data["payments"][0]["approvedBy"], "")
+        # A manager at the till approves without typing it.
+        self.approve(sale["id"], user=self.efua, approver=None, pin="")
+
+    def test_a_late_id_is_added_once(self):
+        self.ok(self.yaw, "post", "orders", self.momo(reference=self.ID))
+        late = self.ok(self.yaw, "post", "orders", self.momo(reference=""))
+        self.assertTrue(late["payments"][0]["needsReference"])
+        path = f"orders/{late['id']}/reference"
+        self.assertIn("order 1", self.refused(self.yaw, "post", path, {"reference": self.ID}))
+        for _ in range(2):
+            data = self.ok(self.yaw, "post", path, {"reference": "55544433322"})
+        self.assertFalse(data["payments"][0]["needsReference"])
+        self.refused(self.yaw, "post", path, {"reference": "99988877766"})
+        cash = self.sell(self.yaw, self.shift)
+        path = f"orders/{cash['id']}/reference"
+        self.refused(self.yaw, "post", path, {"reference": "99988877766"})
+
+    def test_the_owner_can_list_missing_ids(self):
+        self.ok(self.yaw, "post", "orders", self.momo(reference=""))
+        self.client.force_login(User.objects.create_superuser("chief", password="long-enough-pw"))
+        page = self.client.get("/admin/sales/order/?payments__needs_reference__exact=1&q=")
+        self.assertContains(page, "1 order")
 
 
 class CancelTests(SalesTestCase):

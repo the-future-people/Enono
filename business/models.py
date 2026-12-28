@@ -1,4 +1,5 @@
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 from django.db import models
 from django.db.models import Q
 
@@ -37,6 +38,12 @@ class Branch(models.Model):
     name = models.CharField(max_length=100, unique=True)
     phone = models.CharField(max_length=20, blank=True)
     address = models.CharField(max_length=200, blank=True)
+    table_count = models.PositiveSmallIntegerField(
+        "tables",
+        default=12,
+        validators=[MaxValueValidator(200)],
+        help_text="The till shows one button for each. 0: it doesn't ask for a table.",
+    )
     is_active = models.BooleanField(default=True)
 
     class Meta:

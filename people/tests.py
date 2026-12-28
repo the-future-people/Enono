@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from business.models import Branch
-from menu.models import MenuItem
+from menu.models import Extra, MenuItem
 
 from .models import Device, DeviceSession, StaffHelp, User
 
@@ -278,3 +278,12 @@ class OwnerTests(TestCase):
         for _ in range(2):
             call_command("seed_demo", stdout=StringIO())
         self.assertEqual((User.objects.count(), MenuItem.objects.count()), (4, 10))
+        waakye = MenuItem.objects.get(name="Waakye")
+        self.assertEqual((Extra.objects.count(), waakye.extras.count()), (8, 6))
+
+    @override_settings(DEBUG=True)
+    def test_sample_extras_join_a_menu_that_is_already_there(self):
+        call_command("seed_demo", stdout=StringIO())
+        Extra.objects.all().delete()
+        call_command("seed_demo", stdout=StringIO())
+        self.assertEqual(MenuItem.objects.get(name="Waakye").extras.count(), 6)

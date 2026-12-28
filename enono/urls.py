@@ -28,4 +28,7 @@ urlpatterns = [
     path("api/orders", sales.orders),
     path("api/orders/<uuid:pk>/status", sales.move_order),
     path("api/orders/<uuid:pk>/cancel", sales.cancel_order),
+    path("api/orders/<uuid:pk>/reference", sales.add_reference),
+    path("api/momo/check", sales.check_reference),
+    path("api/momo/approve", sales.approve_momo),
 ]
