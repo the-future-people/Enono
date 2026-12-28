@@ -16,21 +16,28 @@ some-folder/
   enono_web/
 ```
 
-Then, from `enono`:
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) running. From `enono`:
 
 ```powershell
-python dev.py
+docker compose up -d --wait     # start PostgreSQL, Django and React
+docker compose down             # stop them and keep the data
+docker compose logs -f server   # watch what a part is doing: db, server or web
 ```
 
-This starts the server at <http://localhost:8000> and the frontend at <http://localhost:5173>.
-Press Ctrl+C to stop both.
+The frontend is at <http://localhost:5173> and the server at <http://localhost:8010>.
 
-The Python packages are in `.venv`, so use its Python for Django commands:
+Edits to the code show up by themselves. After a change to `requirements.txt`, `package-lock.json`
+or the migrations, run `docker compose restart`, which installs and migrates.
+
+Run Django commands inside the server's container:
 
 ```powershell
-.venv\Scripts\python manage.py createsuperuser   # then sign in at http://localhost:8000/admin/
-.venv\Scripts\python manage.py migrate
-.venv\Scripts\python manage.py test
+docker compose exec server python manage.py createsuperuser   # then sign in at http://localhost:8010/admin/
+docker compose exec server python manage.py makemigrations
+docker compose exec server python manage.py test
 ```
 
-Settings come from `.env`, which stays on your computer. `.env.example` lists them.
+If another program uses one of those ports, set `SERVER_PORT` or `WEB_PORT` in `.env`.
+`docker compose down --volumes` also **deletes the local database**.
+
+`compose.yaml` is for local work only. Other settings are listed in `.env.example`.
