@@ -9,6 +9,7 @@ from business.models import Branch, Business
 from menu.models import Category, Extra, MenuItem
 from people.models import Device, DeviceSession, User
 
+from .drawers import PIECES
 from .models import Cancellation, Day, Order, OrderEvent, Payment, Shift
 
 PIN = "482913"
@@ -53,6 +54,19 @@ class SalesTestCase(TestCase):
     def open_shift(self, user, opening_float=20000):
         data = {"id": str(uuid.uuid4()), "openingFloat": opening_float}
         return self.ok(user, "post", "shifts", data)["id"]
+
+    def check(self, user, shift, amount, count_id=None):
+        """Count an amount, in as few notes and coins as it takes."""
+        cash = {}
+        for piece, value in PIECES.items():
+            cash[piece], amount = divmod(amount, value)
+        body = {"id": count_id or str(uuid.uuid4()), "cash": cash}
+        return self.ok(user, "post", f"shifts/{shift}/check", body)
+
+    def close_shift(self, user, shift, amount, explanation="Gave too much change"):
+        if self.check(user, shift, amount)["again"]:
+            self.check(user, shift, amount)
+        return self.ok(user, "post", f"shifts/{shift}/close", {"explanation": explanation})
 
     def sale(self, shift, **changes):
         """One jollof with chicken, GH₵ 45, paid in cash."""
@@ -420,7 +434,7 @@ class CancelTests(SalesTestCase):
         self.refused(self.yaw, "post", self.path, self.request)
 
     def test_after_the_shift_closed_the_money_needs_an_open_drawer(self):
-        self.ok(self.yaw, "post", f"shifts/{self.shift}/close", {"countedCash": 22000})
+        self.close_shift(self.yaw, self.shift, 22000)
         self.refused(self.efua, "post", self.path, {"reason": "Wrong order"})
         self.open_shift(self.efua, 5000)
         self.ok(self.efua, "post", self.path, {"reason": "Wrong order"})
@@ -429,36 +443,15 @@ class CancelTests(SalesTestCase):
 
 
 class ShiftTests(SalesTestCase):
-    def test_expected_cash_stays_hidden_until_the_count(self):
-        shift = self.open_shift(self.yaw)
-        self.sell(self.yaw, shift)
-        self.assertIsNone(self.ok(self.yaw, "get", "start")["shift"]["result"])
-        closed = self.ok(self.yaw, "post", f"shifts/{shift}/close", {"countedCash": 24000})
-        self.assertEqual(
-            closed["result"],
-            {
-                "taken": {"cash": 4500, "momo": 0, "card": 0},
-                "expenses": 0,
-                "expectedCash": 24500,
-                "countedCash": 24000,
-            },
-        )
-        again = self.ok(self.yaw, "post", f"shifts/{shift}/close", {"countedCash": 24500})
-        self.assertEqual(again["result"]["countedCash"], 24000)
-        path = f"shifts/{shift}/explain"
-        self.ok(self.yaw, "post", path, {"explanation": "Gave too much change"})
-        self.refused(self.yaw, "post", path, {"explanation": "Something else"})
-        last = self.ok(self.yaw, "get", "start")["lastShift"]
-        self.assertEqual((last["id"], last["explanation"]), (shift, "Gave too much change"))
-
     def test_one_open_shift_each(self):
         shift = self.open_shift(self.yaw)
         self.refused(self.yaw, "post", "shifts", {"id": str(uuid.uuid4()), "openingFloat": 0})
-        self.refused(self.akosua, "post", f"shifts/{shift}/close", {"countedCash": 0}, status=404)
+        self.refused(self.akosua, "post", f"shifts/{shift}/close", {}, status=404)
         self.open_shift(self.akosua)
 
     def test_a_late_sale_still_counts_and_is_marked(self):
         shift = self.open_shift(self.yaw)
-        self.ok(self.yaw, "post", f"shifts/{shift}/close", {"countedCash": 24500})
+        self.close_shift(self.yaw, shift, 24500)
         self.assertIn("after its shift was closed", self.sell(self.yaw, shift)["review"])
         self.assertEqual(Shift.objects.get().expected_cash(), 24500)
+        self.assertFalse(Shift.objects.get().needs_review)

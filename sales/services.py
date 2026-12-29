@@ -1,4 +1,4 @@
-"""The rules for selling, cancelling and closing a shift."""
+"""The rules for opening a shift, selling and cancelling."""
 
 from datetime import timedelta
 
@@ -14,6 +14,7 @@ from business.tax import work_out
 from menu.models import Extra, MenuItem, Option
 from people.models import User
 
+from . import drawers
 from .days import day_on, open_today
 from .models import Cancellation, Order, OrderEvent, OrderLine, Payment, Shift
 
@@ -68,36 +69,6 @@ def _own_shift(user, shift_id):
     shift = Shift.objects.select_for_update().filter(pk=shift_id, cashier=user).first()
     if not shift:
         raise NotFound("That shift isn't yours.")
-    return shift
-
-
-@transaction.atomic
-def close_shift(user, shift_id, counted_cash):
-    """Count a drawer: your own, or as a manager that of someone who has left."""
-    if user.is_manager:
-        shifts = Shift.objects.select_for_update().filter(branch=user.branch_id)
-        shift = shifts.filter(pk=shift_id).first()
-        if not shift:
-            raise NotFound("That shift doesn't exist.")
-    else:
-        shift = _own_shift(user, shift_id)
-    if not shift.closed_at:  # A retry after a lost reply keeps the first count.
-        shift.closed_at = timezone.now()
-        shift.counted_cash = counted_cash
-        shift.counted_by = user
-        shift.save()
-    return shift
-
-
-@transaction.atomic
-def explain_shift(user, shift_id, explanation):
-    shift = _own_shift(user, shift_id)
-    if not shift.closed_at:
-        raise ValidationError("Close the shift first.")
-    if shift.explanation and shift.explanation != explanation:
-        raise ValidationError("This shift already has an explanation.")
-    shift.explanation = explanation
-    shift.save()
     return shift
 
 
@@ -300,6 +271,8 @@ def place_order(user, data):
         payment.order, payment.day, payment.shift = order, day, shift
         payment.taken_by, payment.at = user, placed_at
     Payment.objects.bulk_create(payments)
+    if shift.closed_at:
+        drawers.look_again(shift)
     return order
 
 

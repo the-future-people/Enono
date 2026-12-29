@@ -48,7 +48,8 @@ If another program uses one of those ports, set `SERVER_PORT` or `WEB_PORT` in `
 - `people/`: staff, roles, devices, sign-in and manager PINs. The rules are in `people/auth.py`.
 - `menu/`: categories, items, their options and extras
 - `sales/`: days, orders, payments, cancellations, shifts and expenses. The rules are in
-  `sales/services.py`, and those for a day in `sales/days.py`.
+  `sales/services.py`, those for a day in `sales/days.py`, and those for closing a shift in
+  `sales/drawers.py`.
 
 The owner changes the menu, staff, branches and tax at `/admin/`. `manage.py seed_demo` adds the
 sample menu and staff from the mockup, on a local computer only.
@@ -94,7 +95,7 @@ sample menu and staff from the mockup, on a local computer only.
 - **Expenses** come out of a cashier's drawer or mobile money. A cashier needs a manager's PIN
   above the expense limit, which the owner sets under Business at `/admin/`. A mistake is crossed
   out and stops counting, but stays on the sheet.
-- **Closing**: every shift is counted first, by its cashier or by a manager if they have left. Then
+- **Closing**: every shift is closed first, by its cashier or by a manager if they have left. Then
   a manager or the owner counts the day's cash, without the starting cash. A difference needs a
   reason.
 - A closed day is locked. Today can be opened again with a reason. For an earlier day, a correction
@@ -105,6 +106,19 @@ sample menu and staff from the mockup, on a local computer only.
 - A sale that arrives after its day was closed counts on that day and is listed there. The saved
   count doesn't change.
 - A cashier sees only their own expenses and comments, never the totals.
+
+## Closing a shift
+
+- A cashier closes alone: check what is unfinished, count the notes, count the coins, put the money
+  away. Unfinished orders and missing mobile money IDs only warn.
+- If the first count doesn't match, the till says only that and asks for a second one. Then it shows
+  the difference and asks for a reason. Every count is kept.
+- A sale or expense after the count means counting again.
+- The starting cash stays in the drawer. The rest is marked "not received yet" until a manager
+  confirms it on the Day tab, with another amount if that is what they got.
+- From GH₵ 5 short or over, managers and the owner see a bar until one of them has looked at it.
+  Nobody can do that for a drawer they counted themselves, except the owner.
+- The rules are in `sales/drawers.py`.
 
 ## Putting it online
 

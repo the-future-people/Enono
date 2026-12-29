@@ -7,9 +7,9 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from people.auth import CanSell
+from people.auth import CanSell, RunsTheDay
 
-from . import days
+from . import days, drawers
 from .models import Day, Expense, Order
 from .serializers import MAX_AMOUNT, Amount
 from .views import read
@@ -27,14 +27,6 @@ class DateConverter:
 
     def to_url(self, value):
         return value.isoformat()
-
-
-class RunsTheDay(CanSell):
-    def has_permission(self, request, view):
-        if not super().has_permission(request, view):
-            return False
-        self.message = "Only a manager or the owner can do this."
-        return request.user.is_manager
 
 
 class ExpenseInput(serializers.Serializer):
@@ -132,7 +124,7 @@ def correction_json(correction):
     }
 
 
-def shift_json(shift):
+def shift_json(shift, user):
     return {
         "id": str(shift.pk),
         "name": shift.cashier.display_name,
@@ -146,6 +138,7 @@ def shift_json(shift):
             "expected": shift.expected_cash(),
             "why": shift.explanation,
         },
+        "closing": drawers.closing_json(shift, user),
     }
 
 
@@ -220,8 +213,9 @@ def sheet_json(user, date):
     for name, found in (("corrections", day.corrections), ("correctedBy", day.corrected_by)):
         rows = found.select_related("day", "for_day", "by")
         data[name] = [correction_json(correction) for correction in rows]
-    shifts = day.shifts.select_related("cashier", "counted_by").order_by("opened_at")
-    data["shifts"] = [shift_json(shift) for shift in shifts]
+    people = ("cashier", "counted_by", "received_by", "reviewed_by")
+    shifts = day.shifts.select_related(*people).prefetch_related("counts").order_by("opened_at")
+    data["shifts"] = [shift_json(shift, user) for shift in shifts]
     if closing:
         data["close"] = {
             "at": closing.closed_at,

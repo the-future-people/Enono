@@ -12,6 +12,7 @@ from .models import (
     OrderLine,
     Payment,
     Shift,
+    ShiftCount,
 )
 
 
@@ -68,10 +69,15 @@ class OrderAdmin(ReadOnly, admin.ModelAdmin):
         return cedis(order.total)
 
 
+class CountInline(ReadOnly, admin.TabularInline):
+    model = ShiftCount
+
+
 @admin.register(Shift)
 class ShiftAdmin(ReadOnly, admin.ModelAdmin):
     list_display = ["cashier", "branch", "opened_at", "closed_at", "difference", "explanation"]
-    list_filter = ["branch", "cashier"]
+    list_filter = ["branch", "needs_review", "cashier"]
+    inlines = [CountInline]
     list_select_related = ["branch", "cashier"]
 
     @admin.display

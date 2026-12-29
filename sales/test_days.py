@@ -36,7 +36,7 @@ class DayTestCase(SalesTestCase):
         return self.ok(user or self.efua, "get", f"days/{day or self.today}")
 
     def count(self, shift, cash, user=None):
-        return self.ok(user or self.yaw, "post", f"shifts/{shift}/close", {"countedCash": cash})
+        return self.close_shift(user or self.yaw, shift, cash)
 
     def close(self, counted, day=None, user=None, **changes):
         path = f"days/{day or self.today}"
@@ -126,7 +126,7 @@ class SheetTests(DayTestCase):
         User.objects.filter(pk=self.efua.pk).update(branch=Branch.objects.create(name="Tema"))
         self.efua.refresh_from_db()
         self.assertEqual(self.sheet()["state"], "not_open")
-        self.refused(self.efua, "post", f"shifts/{shift}/close", {"countedCash": 0}, status=404)
+        self.refused(self.efua, "post", f"shifts/{shift}/close", {}, status=404)
 
     def test_every_day_in_a_range(self):
         shift = self.open_shift(self.yaw)

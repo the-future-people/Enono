@@ -81,6 +81,28 @@ class Shift(models.Model):
         help_text="A manager, when the cashier left without counting.",
     )
     explanation = models.CharField(max_length=300, blank=True)
+    left_in_drawer = models.PositiveIntegerField(null=True, blank=True)
+    handed_over = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="For the manager. Empty if it was closed before this was asked.",
+    )
+    received_cash = models.PositiveIntegerField(null=True, blank=True)
+    received_by = models.ForeignKey(
+        User, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    received_at = models.DateTimeField(null=True, blank=True)
+    needs_review = models.BooleanField(
+        default=False, help_text="Too much short or over, and nobody has looked at it yet."
+    )
+    reviewed_by = models.ForeignKey(
+        User, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.CharField(max_length=300, blank=True)
+
+    # Closed, with something left for a manager to do.
+    UNFINISHED = Q(needs_review=True) | Q(received_at=None, handed_over__gt=0)
 
     class Meta:
         ordering = ["-opened_at"]
@@ -106,6 +128,24 @@ class Shift(models.Model):
     def spent(self):
         """Cash paid out of this drawer."""
         return self.expenses.filter(voided_at=None).aggregate(sum=Sum("amount"))["sum"] or 0
+
+
+class ShiftCount(models.Model):
+    """One count of a drawer. The till makes its ID, so a retry isn't a second count."""
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    shift = models.ForeignKey(Shift, on_delete=models.PROTECT, related_name="counts")
+    cash = models.JSONField(help_text="How many of each note and coin.")
+    total = models.PositiveIntegerField()
+    expected = models.IntegerField(help_text="What should have been there at that moment.")
+    by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["at"]
+
+    def __str__(self):
+        return f"{self.total / 100:.2f}"
 
 
 class Order(models.Model):

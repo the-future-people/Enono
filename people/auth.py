@@ -194,3 +194,11 @@ class CanSell(WorksAtBranch):
             return False
         self.message = "Kitchen staff can't use the till."
         return request.user.can_sell
+
+
+class RunsTheDay(CanSell):
+    def has_permission(self, request, view):
+        if not super().has_permission(request, view):
+            return False
+        self.message = "Only a manager or the owner can do this."
+        return request.user.is_manager

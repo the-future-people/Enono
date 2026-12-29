@@ -8,21 +8,23 @@ from rest_framework.response import Response
 
 from business.models import Business, TaxRule
 from menu.api import menu_json
-from people.auth import CanSell, WorksAtBranch, approver_for, approvers_at
+from people.auth import CanSell, RunsTheDay, WorksAtBranch, approver_for, approvers_at
 from people.models import User
 from people.views import user_json
 
-from . import days, services
+from . import days, drawers, services
 from .models import Order, OrderEvent, Shift
 from .serializers import (
     STOP_SHOWN,
     ApprovalInput,
     CancelInput,
     CloseShiftInput,
-    ExplanationInput,
+    CountInput,
     OpenShiftInput,
     OrderInput,
+    ReceiveInput,
     ReferenceInput,
+    ReviewInput,
     StatusInput,
     order_json,
 )
@@ -46,7 +48,7 @@ def order_response(user, order):
     return Response(order_json(load_orders().get(pk=order.pk), with_money=user.can_sell))
 
 
-def shift_json(shift):
+def shift_json(shift, user):
     """An open shift leaves out what is expected in the drawer, so the count is honest."""
     data = {
         "id": str(shift.pk),
@@ -61,6 +63,9 @@ def shift_json(shift):
             "expenses": shift.spent(),
             "expectedCash": shift.expected_cash(),
             "countedCash": shift.counted_cash,
+            "closedAt": shift.closed_at,
+            "closedBy": (shift.counted_by or shift.cashier).display_name,
+            "closing": drawers.closing_json(shift, user),
         }
     return data
 
@@ -79,7 +84,7 @@ def start(request):
     business = Business.current()
     today = timezone.localdate()
     shift = Shift.objects.filter(cashier=user, closed_at__isnull=True).first()
-    # Shown until the next one opens, so there is still time to explain a difference.
+    # Shown until the next one opens.
     last_shift = not shift and Shift.objects.filter(cashier=user, closed_at__date=today).first()
     rules = TaxRule.on(today) if business.vat_registered else []
     return Response(
@@ -94,8 +99,8 @@ def start(request):
             },
             "menu": menu_json(user.branch),
             "tables": [str(number + 1) for number in range(user.branch.table_count)],
-            "shift": shift_json(shift) if shift else None,
-            "lastShift": shift_json(last_shift) if last_shift else None,
+            "shift": shift_json(shift, user) if shift else None,
+            "lastShift": shift_json(last_shift, user) if last_shift else None,
             "nextNumber": {"date": today, "number": services.next_number(user.branch, today)},
             "approvers": [
                 {"id": approver.pk, "name": approver.display_name}
@@ -103,6 +108,7 @@ def start(request):
             ],
             "unclosed": days.first_unclosed(user.branch),
             "dayClosed": days.is_closed(user.branch, today),
+            "shiftsToDo": drawers.to_do(user) if user.is_manager else [],
         }
     )
 
@@ -114,21 +120,45 @@ def start(request):
 @permission_classes([CanSell])
 def open_shift(request):
     data = read(OpenShiftInput, request)
-    return Response(shift_json(services.open_shift(request.user, data["id"], data["openingFloat"])))
+    shift = services.open_shift(request.user, data["id"], data["openingFloat"])
+    return Response(shift_json(shift, request.user))
+
+
+@api_view(["GET"])
+@permission_classes([CanSell])
+def loose_ends(request, pk):
+    return Response(drawers.loose_ends(request.user, pk))
+
+
+@api_view(["POST"])
+@permission_classes([CanSell])
+def check_count(request, pk):
+    data = read(CountInput, request)
+    return Response(drawers.check_count(request.user, pk, data["id"], data["cash"]))
 
 
 @api_view(["POST"])
 @permission_classes([CanSell])
 def close_shift(request, pk):
     data = read(CloseShiftInput, request)
-    return Response(shift_json(services.close_shift(request.user, pk, data["countedCash"])))
+    shift = drawers.close_shift(request.user, pk, data["explanation"])
+    return Response(shift_json(shift, request.user))
 
 
 @api_view(["POST"])
-@permission_classes([CanSell])
-def explain_shift(request, pk):
-    data = read(ExplanationInput, request)
-    return Response(shift_json(services.explain_shift(request.user, pk, data["explanation"])))
+@permission_classes([RunsTheDay])
+def receive_cash(request, pk):
+    data = read(ReceiveInput, request)
+    return Response(
+        shift_json(drawers.receive_cash(request.user, pk, data["amount"]), request.user)
+    )
+
+
+@api_view(["POST"])
+@permission_classes([RunsTheDay])
+def review_shift(request, pk):
+    data = read(ReviewInput, request)
+    return Response(shift_json(drawers.review_shift(request.user, pk, data["note"]), request.user))
 
 
 # Orders

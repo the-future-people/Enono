@@ -10,6 +10,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from business.models import Business
 from people.auth import approver_for
 
+from . import drawers
 from .models import Comment, Correction, Day, DayClosing, Expense, Payment, Shift
 
 TODAY_CLOSED = "Today is closed. A manager can open it again."
@@ -148,11 +149,15 @@ def void_expense(user, expense_id, reason):
     expense = Expense.objects.filter(pk=expense_id, day__branch=user.branch_id).first()
     if not expense:
         raise NotFound("That expense doesn't exist.")
+    # The shift is locked before the day, as everywhere else.
+    shift = expense.shift_id and Shift.objects.select_for_update().get(pk=expense.shift_id)
     day = _open_day(user, expense.day.date)
     # Only the first one counts, and the day's lock keeps a second one waiting.
     Expense.objects.filter(pk=expense.pk, voided_at=None).update(
         voided_at=timezone.now(), voided_by=user, void_reason=reason
     )
+    if shift and shift.closed_at:
+        drawers.look_again(shift)
     return day
 
 

@@ -5,6 +5,7 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework import serializers
 
+from .drawers import PIECES
 from .models import Order, Payment
 
 MAX_AMOUNT = 100_000_000  # GH₵ 1,000,000. Anything above is a typing mistake.
@@ -99,12 +100,27 @@ class OpenShiftInput(serializers.Serializer):
     openingFloat = Amount()
 
 
+class CountInput(serializers.Serializer):
+    id = serializers.UUIDField()
+    # How many of each note and coin, such as {"note-2000": 3}.
+    cash = serializers.DictField(child=serializers.IntegerField(min_value=0, max_value=9_999))
+
+    def validate_cash(self, cash):
+        if cash.keys() - PIECES.keys():
+            raise serializers.ValidationError("There is no such note or coin.")
+        return cash
+
+
 class CloseShiftInput(serializers.Serializer):
-    countedCash = Amount()
+    explanation = serializers.CharField(max_length=300, allow_blank=True, default="")
 
 
-class ExplanationInput(serializers.Serializer):
-    explanation = serializers.CharField(max_length=300)
+class ReceiveInput(serializers.Serializer):
+    amount = Amount()
+
+
+class ReviewInput(serializers.Serializer):
+    note = serializers.CharField(max_length=300, allow_blank=True, default="")
 
 
 def stopped_at(order):
